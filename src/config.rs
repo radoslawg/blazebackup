@@ -24,9 +24,9 @@ pub struct BackupSettings {
 
 #[derive(Debug, serde::Deserialize, serde::Serialize, Clone)]
 pub struct StorageSettings {
-    pub bucket: String,
-    #[serde(default)]
-    pub key_prefix: String,
+    pub folder_id: String,
+    pub credentials: String,
+    pub tokens_cache: String,
 }
 
 impl BackupSettings {
@@ -494,8 +494,9 @@ backups:
       - /home/user/docs
     output_filename: docs.zip
 storage:
-  bucket: my-bucket
-  key_prefix: backups/
+  folder_id: test-folder-id
+  credentials: /path/to/credentials.json
+  tokens_cache: /path/to/tokens.json
 "#;
 
         let mut temp_file = NamedTempFile::new().unwrap();
@@ -546,7 +547,7 @@ backups:
   - name: test_backup
     sources: ["/home/user/docs"]
 storage:
-  bucket: my-bucket
+  folder_id: test-folder-id
 "#;
 
         let mut temp_file = NamedTempFile::new().unwrap();
@@ -584,7 +585,9 @@ backups:
     sources: ["/path/2a", "/path/2b"]
     output_filename: file2.zip
 storage:
-  bucket: bucket-name
+  folder_id: bucket-name
+  credentials: /path/to/credentials.json
+  tokens_cache: /path/to/tokens.json
 "#;
 
         let mut temp_file = NamedTempFile::new().unwrap();

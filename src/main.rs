@@ -1,6 +1,6 @@
-use crate::buckets::upload_file;
 use crate::config::load_config;
 use crate::fileutil::*;
+use crate::gdrive::upload_file;
 use crate::state::{BackupState, State, load_state};
 use anyhow::{Context, Result};
 use dotenv::dotenv;
@@ -10,9 +10,9 @@ use tempfile::tempdir;
 use thiserror::Error;
 use tokio::task::JoinSet;
 
-mod buckets;
 mod config;
 mod fileutil;
+mod gdrive;
 mod state;
 
 #[derive(Debug, Error)]
@@ -170,6 +170,7 @@ async fn main() -> Result<()> {
             .await
             .context("Panic in compression task")??;
 
+            //upload_file(dest.as_path(), &storage)
             upload_file(dest.as_path(), &storage)
                 .await
                 .context("Error uploading file")?;
