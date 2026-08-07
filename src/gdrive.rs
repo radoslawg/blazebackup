@@ -5,8 +5,6 @@ use google_drive3::hyper_util::client::legacy::Client;
 use google_drive3::{DriveHub, api::File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tokio::task::JoinSet;
 use yup_oauth2::{InstalledFlowAuthenticator, InstalledFlowReturnMethod};
 
 const PART_SIZE: u64 = 2 * 1_073_741_824; // 2 GB
@@ -62,7 +60,7 @@ pub async fn upload_file(filepath: &Path, storage: &StorageSettings) -> Result<(
             .build(),
     );
 
-    let hub = Arc::new(DriveHub::new(client, auth));
+    let hub = DriveHub::new(client, auth);
 
     let file_size = std::fs::metadata(filepath)?.len();
 
@@ -76,54 +74,45 @@ pub async fn upload_file(filepath: &Path, storage: &StorageSettings) -> Result<(
         (vec![filepath.to_path_buf()], false)
     };
 
-    let mut tasks: JoinSet<Result<()>> = JoinSet::new();
+    let mut results = vec![];
+
     for part_path in parts.clone() {
-        let hub_clone = Arc::clone(&hub);
         let folder_id = storage.folder_id.clone();
-        tasks.spawn(async move {
-            let mut file_metadata = File::default();
-            file_metadata.name = Some(
+        let file_metadata = File {
+            name: Some(
                 part_path
                     .file_name()
                     .unwrap()
                     .to_string_lossy()
                     .into_owned(),
-            );
-            file_metadata.parents = Some(vec![folder_id]);
+            ),
+            parents: Some(vec![folder_id]),
+            ..File::default()
+        };
 
-            let file_to_upload = std::fs::File::open(&part_path)?;
-            let mime_type = mime_guess::from_path(&part_path)
-                .first_or_octet_stream()
-                .to_string();
+        let file_to_upload = std::fs::File::open(&part_path)?;
+        let mime_type = mime_guess::from_path(&part_path)
+            .first_or_octet_stream()
+            .to_string();
 
-            println!("Uploading {:?} to Google Drive...", part_path);
+        println!("Uploading {:?} to Google Drive...", part_path);
 
-            let result = hub_clone
-                .files()
-                .create(file_metadata)
-                .upload(file_to_upload, mime_type.parse()?)
-                .await;
+        let result = hub
+            .files()
+            .create(file_metadata)
+            .upload(file_to_upload, mime_type.parse()?)
+            .await;
 
-            match result {
-                Ok((_response, uploaded_file)) => {
-                    println!(
-                        "Success! File ID: {:?}",
-                        uploaded_file.id.unwrap_or_default()
-                    );
-                    Ok(())
-                }
-                Err(e) => Err(anyhow::anyhow!("Upload failed: {:?}", e)),
+        results.push(match result {
+            Ok((_response, uploaded_file)) => {
+                println!(
+                    "Success! File ID: {:?}",
+                    uploaded_file.id.unwrap_or_default()
+                );
+                Ok(())
             }
+            Err(e) => Err(anyhow::anyhow!("Upload failed: {:?}", e)),
         });
-    }
-
-    let mut first_error: Option<anyhow::Error> = None;
-    while let Some(result) = tasks.join_next().await {
-        if let Err(e) = result.context("Panic in upload task")? {
-            if first_error.is_none() {
-                first_error = Some(e);
-            }
-        }
     }
 
     if is_split {
@@ -132,7 +121,7 @@ pub async fn upload_file(filepath: &Path, storage: &StorageSettings) -> Result<(
         }
     }
 
-    if let Some(e) = first_error {
+    if let Some(Err(e)) = results.into_iter().find(|el| el.is_err()) {
         Err(e)
     } else {
         Ok(())
