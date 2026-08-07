@@ -9,8 +9,48 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    name: Check for new commits
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Compare HEAD with last nightly release
+        id: check
+        shell: bash
+        env:
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          GITEA_SERVER_URL: ${{ gitea.server_url }}
+          REPO: ${{ gitea.repository }}
+        run: |
+          set -e
+
+          if [ "${{ gitea.event_name }}" = "workflow_dispatch" ]; then
+            echo "Manually triggered, forcing build."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          RELEASE_INFO=$(curl -s -H "Authorization: token ${GITEA_TOKEN}" \
+            "${GITEA_SERVER_URL}/api/v1/repos/${REPO}/releases/tags/nightly")
+
+          LAST_SHA=$(echo "$RELEASE_INFO" | grep -o '"target_commitish":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+
+          echo "Last nightly release commit: ${LAST_SHA:-none}"
+          echo "Current commit:              ${{ gitea.sha }}"
+
+          if [ -z "$LAST_SHA" ] || [ "$LAST_SHA" != "${{ gitea.sha }}" ]; then
+            echo "New commit(s) found since last nightly release. Proceeding with build."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No new commits since last nightly release. Skipping build."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build (${{ matrix.name }})
+    needs: check
+    if: needs.check.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,7 +101,8 @@ jobs:
 
   publish:
     name: Publish Nightly
-    needs: build
+    needs: [check, build]
+    if: needs.check.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download Artifacts
